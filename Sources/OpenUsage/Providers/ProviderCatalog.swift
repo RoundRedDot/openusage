@@ -68,6 +68,7 @@ enum ProviderCatalog {
         providers += [
             CursorProvider(),
             AntigravityProvider(),
+            ArkProvider(),
             CopilotProvider(defaults: defaults),
             DevinProvider(),
             GrokProvider(),

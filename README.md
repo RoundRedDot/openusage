@@ -23,6 +23,7 @@ Either way, the app updates itself in place via signed, notarized [Sparkle](docs
 ## Supported Providers
 
 - **[Antigravity](docs/providers/antigravity.md)** — shared Gemini and Claude pool quotas, 5-hour and weekly windows
+- **[Ark](docs/providers/ark.md)** — Volcengine Coding Plan percentages and Agent Plan AFP quotas, read from arkcli
 - **[Claude](docs/providers/claude.md)** — session, weekly, model-specific limits, extra usage, local daily spend
 - **[Codex](docs/providers/codex.md)** — session, weekly, credits, local daily spend
 - **[Copilot](docs/providers/copilot.md)** — AI credits, extra usage, organization billing, chat and completions

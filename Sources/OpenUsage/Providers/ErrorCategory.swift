@@ -265,6 +265,26 @@ extension ZAIUsageError: CategorizedError {
     }
 }
 
+extension ArkAuthError: CategorizedError {
+    var errorCategory: ErrorCategory {
+        switch self {
+        case .cliMissing, .notLoggedIn: .notLoggedIn
+        }
+    }
+}
+
+extension ArkUsageError: CategorizedError {
+    var errorCategory: ErrorCategory {
+        switch self {
+        case .invalidResponse: .decoding
+        case .commandFailed, .bucketFailed: .other
+        case .timedOut: .network
+        case .noPlan: .notAvailable
+        case .notLoggedIn: .notLoggedIn
+        }
+    }
+}
+
 extension HTTPClientError: CategorizedError {
     var errorCategory: ErrorCategory {
         switch self {

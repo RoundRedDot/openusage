@@ -94,6 +94,7 @@ enum ProviderMarks {
     static func symbolFallback(for id: String) -> String {
         switch id {
         case "antigravity": return "paperplane"
+        case "ark": return "mountain.2"
         case "claude": return "sparkle"
         case "codex": return "circle.hexagongrid"
         case "cursor": return "cube"

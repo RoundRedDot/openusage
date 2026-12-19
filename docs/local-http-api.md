@@ -122,7 +122,9 @@ For bounded progress resources, `unit` follows the provider's live metric format
 `credits` count on org-managed seats that only report personal `credits_used`. OpenCode `session`,
 `weekly`, and `monthly` are `percent`. An untouched OpenCode `session` omits `resetsAt`; the field appears
 with the anchored reset instant after the first model call starts the rolling window, even while `used`
-is still 0 because OpenCode reports whole percentages.
+is still 0 because OpenCode reports whole percentages. Ark `codingSession`, `codingWeekly`, and
+`codingMonthly` are `percent`. `agentFiveHour`, `agentWeekly`, and `agentMonthly` are AFP counts when
+the snapshot includes used and total, and `percent` when a window only includes a percentage.
 
 ### Public resources
 
@@ -132,6 +134,7 @@ is still 0 because OpenCode reports whole percentages.
 | Codex | `session`, `weekly`, `spark`, `sparkWeekly`, `credits`, `creditValue`, `rateLimitResets` |
 | Cursor | `totalUsage`, `grokBot`, `autoUsage`, `apiUsage`, `onDemand`, `requests`, `credits` |
 | Antigravity | `geminiSession`, `geminiWeekly`, `argonWeekly`, `nonGeminiSession`, `nonGeminiWeekly` |
+| Ark | `codingSession`, `codingWeekly`, `codingMonthly`, `agentFiveHour`, `agentWeekly`, `agentMonthly` |
 | Copilot | `premiumCredits`, `extraUsage`, `orgCredits`, `orgSpend`, `chat`, `completions` |
 | Devin | `daily`, `weekly`, `extraUsageBalance` |
 | Grok | `weekly` |

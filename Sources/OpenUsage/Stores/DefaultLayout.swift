@@ -25,6 +25,9 @@ enum DefaultLayout {
         "antigravity.claude", "antigravity.claudeWeekly",
         "antigravity.trend", "antigravity.today", "antigravity.yesterday", "antigravity.last30",
 
+        "ark.coding.session", "ark.coding.weekly", "ark.coding.monthly",
+        "ark.agent.fiveHour", "ark.agent.weekly", "ark.agent.monthly",
+
         "claude.session", "claude.weekly", "claude.fable", "claude.trend",
         "claude.extra", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
 
@@ -82,6 +85,7 @@ enum DefaultLayout {
     /// `LayoutStore`, like `metricIDs`.
     static let pinnedMetricIDs: [String] = [
         "antigravity.geminiPro", "antigravity.geminiWeekly",
+        "ark.coding.session", "ark.agent.fiveHour",
         "claude.session", "claude.weekly",
         "codex.session", "codex.weekly",
         "cursor.auto", "cursor.api",
@@ -103,6 +107,8 @@ enum DefaultLayout {
         // the non-Gemini pool pair and spend-history rows sit below the caret.
         "antigravity.claude", "antigravity.claudeWeekly",
         "antigravity.today", "antigravity.yesterday", "antigravity.last30",
+        // Ark: the two short windows stay above the fold. Weekly and monthly sit below the caret.
+        "ark.coding.weekly", "ark.coding.monthly", "ark.agent.weekly", "ark.agent.monthly",
         // Claude's core meters (Session, Weekly, Fable, Extra, Usage Trend) stay above the fold;
         // optional Sonnet, reset grants, and spend-history rows sit below the caret.
         "claude.sonnet", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",

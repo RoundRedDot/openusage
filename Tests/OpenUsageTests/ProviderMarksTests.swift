@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class ProviderMarksTests: XCTestCase {
     func testProviderVectorMarksLoadWithoutFallbacks() throws {
-        for id in ["antigravity", "claude", "codex", "copilot", "cursor", "devin", "grok",
+        for id in ["antigravity", "ark", "claude", "codex", "copilot", "cursor", "devin", "grok",
                    "ollama", "omp", "opencode", "openrouter", "pi", "zai", "openrouter-brand"] {
             let mark = try XCTUnwrap(ProviderMarks.mark(for: id), "\(id) should load a vector mark")
             XCTAssertFalse(mark.path.isEmpty, "\(id) mark must carry SVG path data")
@@ -50,7 +50,7 @@ final class ProviderMarksTests: XCTestCase {
 
     func testAllProviderMarksRenderInBothAppearances() throws {
         for appearance: ColorScheme in [.light, .dark] {
-            for id in ["antigravity", "claude", "codex", "copilot", "cursor", "devin", "grok",
+            for id in ["antigravity", "ark", "claude", "codex", "copilot", "cursor", "devin", "grok",
                        "ollama", "omp", "opencode", "openrouter", "pi", "zai"] {
                 let view = ProviderIcon(source: .providerMark(id))
                     .frame(width: 24, height: 24)

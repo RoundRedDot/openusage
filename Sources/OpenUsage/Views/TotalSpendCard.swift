@@ -387,6 +387,7 @@ enum TotalSpendPalette {
         "opencode": dynamic(light: 0x6E6E73, dark: 0xAEAEB2),  // OpenCode — grayscale brand, medium gray
         "openrouter": hex(0x6467F2),                         // OpenRouter indigo
         "antigravity": hex(0x4285F4),                        // Google blue
+        "ark": hex(0x1664FF),                                // Volcengine blue
         "copilot": hex(0xA855F7),                            // Copilot purple
         "omp": hex(0x9B4DFF),                                // Oh My Pi logo gradient midpoint
         "pi": hex(0x4D9ABF),                                 // Pi logo blue
