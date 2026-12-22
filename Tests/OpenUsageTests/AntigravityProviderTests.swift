@@ -317,6 +317,139 @@ final class AntigravityProviderTests: XCTestCase {
         XCTAssertEqual(token?.refreshToken, "1//r")
     }
 
+    func testLoadKeychainTokenPrefersUnifiedAccountOverLegacy() throws {
+        let unifiedInner = #"{"token":{"access_token":"ya29.unified","refresh_token":"1//unified","expiry":"2026-12-22T17:07:36.39715+08:00"},"auth_method":"consumer","unified":true}"#
+        let legacyInner = #"{"token":{"access_token":"ya29.legacy","refresh_token":"1//legacy"}}"#
+        let keychain = AccountScopedFakeKeychain([
+            AntigravityAuthStore.unifiedKeychainAccount: "go-keyring-base64:" + Data(unifiedInner.utf8).base64EncodedString(),
+            AntigravityAuthStore.keychainAccount: "go-keyring-base64:" + Data(legacyInner.utf8).base64EncodedString(),
+        ])
+        let store = AntigravityAuthStore(keychain: keychain, files: FakeFiles())
+
+        let token = try store.loadKeychainToken()
+        XCTAssertEqual(token?.accessToken, "ya29.unified")
+        XCTAssertEqual(token?.refreshToken, "1//unified")
+        XCTAssertEqual(token?.expiry, OpenUsageISO8601.date(from: "2026-12-22T17:07:36.39715+08:00"))
+    }
+
+    func testLoadKeychainTokenFallsBackToUnifiedFileBeforeLegacyKeychain() throws {
+        let unifiedFileJSON = #"{"token":{"access_token":"ya29.file","refresh_token":"1//file"},"unified":true}"#
+        let legacyInner = #"{"token":{"access_token":"ya29.legacy","refresh_token":"1//legacy"}}"#
+        let keychain = AccountScopedFakeKeychain([
+            AntigravityAuthStore.keychainAccount: "go-keyring-base64:" + Data(legacyInner.utf8).base64EncodedString(),
+        ])
+        let files = FakeFiles([AntigravityAuthStore.unifiedTokenFilePath: unifiedFileJSON])
+        let store = AntigravityAuthStore(keychain: keychain, files: files)
+
+        let token = try store.loadKeychainToken()
+        XCTAssertEqual(token?.accessToken, "ya29.file")
+        XCTAssertEqual(token?.refreshToken, "1//file")
+    }
+
+    func testLoadKeychainTokenFallsBackToLegacyAccountWhenUnifiedAbsent() throws {
+        let legacyInner = #"{"token":{"access_token":"ya29.legacy","refresh_token":"1//legacy"}}"#
+        let keychain = AccountScopedFakeKeychain([
+            AntigravityAuthStore.keychainAccount: "go-keyring-base64:" + Data(legacyInner.utf8).base64EncodedString(),
+        ])
+        let store = AntigravityAuthStore(keychain: keychain, files: FakeFiles())
+
+        let token = try store.loadKeychainToken()
+        XCTAssertEqual(token?.accessToken, "ya29.legacy")
+        XCTAssertEqual(token?.refreshToken, "1//legacy")
+    }
+
+    func testMalformedUnifiedKeychainDoesNotFallBackToLegacyAccount() {
+        let legacyInner = #"{"token":{"access_token":"ya29.legacy","refresh_token":"1//legacy"}}"#
+        let keychain = AccountScopedFakeKeychain([
+            AntigravityAuthStore.unifiedKeychainAccount: "{broken-json",
+            AntigravityAuthStore.keychainAccount: "go-keyring-base64:" + Data(legacyInner.utf8).base64EncodedString(),
+        ])
+        let store = AntigravityAuthStore(keychain: keychain, files: FakeFiles())
+
+        XCTAssertThrowsError(try store.loadKeychainToken()) { error in
+            XCTAssertEqual(error as? AntigravityError, .invalidCredentialData)
+        }
+    }
+
+    func testUnifiedKeychainReadFailureDoesNotFallBackToLegacyAccount() {
+        let legacyInner = #"{"token":{"access_token":"ya29.legacy","refresh_token":"1//legacy"}}"#
+        let keychain = AccountScopedFakeKeychain(
+            [AntigravityAuthStore.keychainAccount: "go-keyring-base64:" + Data(legacyInner.utf8).base64EncodedString()],
+            failingAccounts: [AntigravityAuthStore.unifiedKeychainAccount]
+        )
+        let store = AntigravityAuthStore(keychain: keychain, files: FakeFiles())
+
+        XCTAssertThrowsError(try store.loadKeychainToken()) { error in
+            XCTAssertEqual(error as? AntigravityError, .credentialStoreUnreadable)
+        }
+    }
+
+    @MainActor
+    func testRefreshUsesAgyDaemonCSRFTokenFromDiscoveryFile() async throws {
+        let processRunner = AgyStubProcessRunner(
+            psOutput: "91940 /Users/x/.local/bin/agy\n",
+            lsofOutput: "agy 91940 x 8u IPv4 0x1 0t0 TCP 127.0.0.1:52311 (LISTEN)\n"
+        )
+        let daemonJSON = #"{"pid":91940,"httpsPort":0,"httpPort":52311,"csrfToken":"csrf-live-91940"}"#
+        let files = FakeFiles(["\(AntigravityProvider.agyDaemonDirectory)/cli_52311.json": daemonJSON])
+        let summaryJSON = """
+        {"response":{"groups":[{"displayName":"Gemini Models","buckets":[
+          {"bucketId":"gemini-5h","remainingFraction":1.0},
+          {"bucketId":"gemini-weekly","remainingFraction":0.739,"resetTime":"2026-12-29T00:00:00Z"}
+        ]}]}}
+        """
+        let statusJSON = #"{"userStatus":{"userTier":{"name":"Google AI Ultra"}}}"#
+        let routing = RoutingHTTPClient { request in
+            XCTAssertEqual(request.url.scheme, "http")
+            XCTAssertEqual(request.url.port, 52311)
+            guard request.headers["x-codeium-csrf-token"] == "csrf-live-91940" else {
+                return HTTPResponse(statusCode: 401, headers: [:], body: Data())
+            }
+            if request.url.path.hasSuffix("/RetrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(summaryJSON.utf8))
+            }
+            if request.url.path.hasSuffix("/GetUserStatus") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(statusJSON.utf8))
+            }
+            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+        }
+        let provider = AntigravityProvider(
+            authStore: AntigravityAuthStore(keychain: FakeKeychain(nil), files: files),
+            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
+            discovery: LanguageServerDiscovery(processRunner: processRunner),
+            dbUsageScanner: AntigravityDbUsageScanner(conversationsDirectories: { ["/nonexistent-antigravity-tests"] })
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertEqual(snapshot.plan, "Ultra")
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly"])
+        XCTAssertEqual(try XCTUnwrap(used(snapshot.lines[1])), 26.1, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testRefreshIgnoresStaleAgyDaemonFileWithMismatchedPID() async {
+        let processRunner = AgyStubProcessRunner(
+            psOutput: "91940 /Users/x/.local/bin/agy\n",
+            lsofOutput: "agy 91940 x 8u IPv4 0x1 0t0 TCP 127.0.0.1:52311 (LISTEN)\n"
+        )
+        let staleDaemonJSON = #"{"pid":11111,"httpsPort":0,"httpPort":52311,"csrfToken":"csrf-stale"}"#
+        let files = FakeFiles(["\(AntigravityProvider.agyDaemonDirectory)/cli_52311.json": staleDaemonJSON])
+        let routing = RoutingHTTPClient { request in
+            XCTAssertNotEqual(request.headers["x-codeium-csrf-token"], "csrf-stale")
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data())
+        }
+        let provider = AntigravityProvider(
+            authStore: AntigravityAuthStore(keychain: FakeKeychain(nil), files: files),
+            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
+            discovery: LanguageServerDiscovery(processRunner: processRunner),
+            dbUsageScanner: AntigravityDbUsageScanner(conversationsDirectories: { ["/nonexistent-antigravity-tests"] })
+        )
+
+        let snapshot = await provider.refresh()
+        XCTAssertEqual(snapshot.errorCategory, .notLoggedIn)
+    }
+
     // MARK: - Provider integration (Cloud Code path, no language server)
 
     /// A provider on the Cloud Code path (no language server), signed in via a wrapped keychain
@@ -477,5 +610,45 @@ final class Counter: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         defer { value += 1 }
         return value
+    }
+}
+
+private struct AccountScopedFakeKeychain: KeychainAccessing {
+    enum Failure: Error { case unreadable }
+
+    var valuesByAccount: [String: String]
+    var failingAccounts: Set<String>
+
+    init(_ valuesByAccount: [String: String], failingAccounts: Set<String> = []) {
+        self.valuesByAccount = valuesByAccount
+        self.failingAccounts = failingAccounts
+    }
+
+    func readGenericPassword(service: String) throws -> String? { nil }
+    func writeGenericPassword(service: String, value: String) throws {}
+
+    func readGenericPassword(service: String, account: String) throws -> String? {
+        if failingAccounts.contains(account) { throw Failure.unreadable }
+        return valuesByAccount[account]
+    }
+}
+
+private struct AgyStubProcessRunner: ProcessRunning {
+    var psOutput: String
+    var lsofOutput: String
+
+    func run(
+        executable: String,
+        arguments: [String],
+        environment: [String: String],
+        timeout: TimeInterval
+    ) throws -> ProcessResult {
+        if executable.hasSuffix("/ps") {
+            return ProcessResult(exitCode: 0, stdout: psOutput, stderr: "")
+        }
+        if executable.hasSuffix("/lsof") {
+            return ProcessResult(exitCode: 0, stdout: lsofOutput, stderr: "")
+        }
+        return ProcessResult(exitCode: 0, stdout: "", stderr: "")
     }
 }

@@ -143,38 +143,52 @@ final class AntigravityProvider: ProviderRuntime {
 
     // MARK: - Language server
 
+    nonisolated static let agyDaemonDirectory = "~/.gemini/antigravity-cli/daemon"
+
+    private struct AgyDaemonDiscoveryFile: Decodable {
+        let pid: Int32?
+        let httpPort: Int?
+        let httpsPort: Int?
+        let csrfToken: String?
+    }
+
+    private struct LSEndpoint: Sendable {
+        let scheme: String
+        let port: Int
+        let csrf: String
+    }
+
     private func probeLS(processName: String, markers: [String], csrfFlag: String, portFlag: String?) async -> StrategyResult? {
         let discovery = self.discovery
+        let files = self.authStore.files
         let options = LanguageServerDiscovery.Options(
             processName: processName,
             markers: markers,
             csrfFlag: csrfFlag,
             portFlag: portFlag
         )
-        guard let discovered = await loadOffMainActor({ discovery.discover(options) }) else { return nil }
-
-        // HTTPS first (the LS serves a self-signed cert), then HTTP, then the HTTP-only extension port.
-        var endpoints: [(scheme: String, port: Int)] = []
-        for port in discovered.ports {
-            endpoints.append(("https", port))
-            endpoints.append(("http", port))
+        let endpoints: [LSEndpoint]? = await loadOffMainActor {
+            guard let discovered = discovery.discover(options) else { return nil }
+            return Self.buildLSEndpoints(
+                discovered: discovered,
+                processName: processName,
+                files: files
+            )
         }
-        if let extensionPort = discovered.extensionPort {
-            endpoints.append(("http", extensionPort))
-        }
+        guard let endpoints else { return nil }
 
         for endpoint in endpoints {
             // The quota summary is authoritative (merged pools + weekly windows), so it goes first.
             // A parsed summary — even one with zero usable buckets — ends the probe: the legacy
             // endpoints below fabricate "fully used" from missing quota info, so an authoritative
             // answer must never fall through to them. Empty lines render as "No data" rows.
-            if let summary = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "RetrieveUserQuotaSummary") {
+            if let summary = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "RetrieveUserQuotaSummary") {
                 if (200..<300).contains(summary.statusCode) {
                     if let lines = AntigravityUsageMapper.parseQuotaSummary(summary.body) {
                         // The plan comes from an independent GetUserStatus call; the summary never
                         // gates on it — a failed plan lookup just leaves the plan blank.
                         var plan: String?
-                        if let status = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "GetUserStatus"),
+                        if let status = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetUserStatus"),
                            (200..<300).contains(status.statusCode) {
                             plan = AntigravityUsageMapper.parseUserStatus(status.body)?.plan
                         }
@@ -188,7 +202,7 @@ final class AntigravityProvider: ProviderRuntime {
                 }
             }
 
-            guard let response = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "GetUserStatus"),
+            guard let response = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetUserStatus"),
                   (200..<300).contains(response.statusCode)
             else {
                 continue
@@ -200,7 +214,7 @@ final class AntigravityProvider: ProviderRuntime {
             }
 
             // The endpoint answered but GetUserStatus had nothing usable — try the documented fallback.
-            if let fallback = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovered.csrf, method: "GetCommandModelConfigs"),
+            if let fallback = await usageClient.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetCommandModelConfigs"),
                (200..<300).contains(fallback.statusCode),
                let configs = AntigravityUsageMapper.parseCommandModelConfigs(fallback.body) {
                 let lines = AntigravityUsageMapper.buildLines(configs)
@@ -208,6 +222,61 @@ final class AntigravityProvider: ProviderRuntime {
             }
         }
         return nil
+    }
+
+    private nonisolated static func buildLSEndpoints(
+        discovered: LanguageServerDiscovery.Result,
+        processName: String,
+        files: TextFileAccessing
+    ) -> [LSEndpoint] {
+        // HTTPS first (the LS serves a self-signed cert), then HTTP, then the HTTP-only extension port.
+        // For `agy` CLI builds that store their CSRF token in `~/.gemini/antigravity-cli/daemon/cli_<port>.json`
+        // rather than argv, prefer matched daemon endpoints before any fallback ports.
+        var prioritized: [LSEndpoint] = []
+        var fallback: [LSEndpoint] = []
+
+        for port in discovered.ports {
+            if processName == "agy",
+               discovered.csrf.isEmpty,
+               let daemonEndpoints = agyDaemonEndpoints(port: port, pid: discovered.pid, files: files) {
+                prioritized.append(contentsOf: daemonEndpoints)
+            } else {
+                fallback.append(LSEndpoint(scheme: "https", port: port, csrf: discovered.csrf))
+                fallback.append(LSEndpoint(scheme: "http", port: port, csrf: discovered.csrf))
+            }
+        }
+        if let extensionPort = discovered.extensionPort {
+            fallback.append(LSEndpoint(scheme: "http", port: extensionPort, csrf: discovered.csrf))
+        }
+        return prioritized + fallback
+    }
+
+    private nonisolated static func agyDaemonEndpoints(
+        port: Int,
+        pid: Int32,
+        files: TextFileAccessing
+    ) -> [LSEndpoint]? {
+        let path = "\(agyDaemonDirectory)/cli_\(port).json"
+        guard let raw = try? files.readTextIfPresent(path),
+              let info = try? JSONDecoder().decode(AgyDaemonDiscoveryFile.self, from: Data(raw.utf8)),
+              info.pid == pid,
+              let csrf = info.csrfToken?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        else {
+            return nil
+        }
+
+        var endpoints: [LSEndpoint] = []
+        if info.httpsPort == port {
+            endpoints.append(LSEndpoint(scheme: "https", port: port, csrf: csrf))
+        }
+        if info.httpPort == port {
+            endpoints.append(LSEndpoint(scheme: "http", port: port, csrf: csrf))
+        }
+        if endpoints.isEmpty {
+            endpoints.append(LSEndpoint(scheme: "https", port: port, csrf: csrf))
+            endpoints.append(LSEndpoint(scheme: "http", port: port, csrf: csrf))
+        }
+        return endpoints
     }
 
     // MARK: - Cloud Code

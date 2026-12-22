@@ -1,8 +1,10 @@
 import CryptoKit
 import Foundation
 
-/// Credentials Antigravity already has on the machine. On current builds the OAuth tokens live in the
-/// macOS Keychain (service `gemini`, account `antigravity`) as a `go-keyring-base64`-wrapped JSON blob
+/// Credentials Antigravity already has on the machine. Current builds write unified Google OAuth
+/// tokens to the macOS Keychain (service `gemini`, account `antigravity-unified`) with a CLI file
+/// fallback at `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`; older builds used
+/// Keychain account `antigravity`. Each stores a `go-keyring-base64`-wrapped or bare JSON blob
 /// holding an access token, a refresh token, and an expiry — written by the Antigravity app / `agy` CLI.
 /// (The old SQLite `oauthToken` envelope no longer carries tokens, so it isn't read.)
 struct AntigravityKeychainToken: Sendable, Equatable {
@@ -13,7 +15,13 @@ struct AntigravityKeychainToken: Sendable, Equatable {
 
 struct AntigravityAuthStore: Sendable {
     static let keychainService = "gemini"
+    /// Unified OAuth Keychain account written by current Antigravity / `agy` CLI builds. Checked
+    /// ahead of the legacy `antigravity` account so migrating or switching accounts does not keep
+    /// reading a stale legacy Keychain item.
+    static let unifiedKeychainAccount = "antigravity-unified"
     static let keychainAccount = "antigravity"
+    /// File-storage fallback written by `agy` CLI unified OAuth when Keychain is unavailable.
+    static let unifiedTokenFilePath = "~/.gemini/antigravity-cli/antigravity-oauth-token-unified"
     /// Our own cache of refreshed access tokens, so a Google OAuth refresh happens ~once per token
     /// lifetime instead of every refresh cycle. We never write back to Antigravity's keychain item.
     static let cachePath = "~/Library/Application Support/OpenUsage/antigravity/auth.json"
@@ -34,13 +42,24 @@ struct AntigravityAuthStore: Sendable {
         self.now = now
     }
 
-    /// Blocking keychain read — call off the main actor.
+    /// Blocking credential read — call off the main actor. Checks unified OAuth (Keychain first,
+    /// then the `agy` unified token file) before falling back to the legacy Keychain account.
     func loadKeychainToken() throws -> AntigravityKeychainToken? {
+        if let unified = try loadKeychainEntry(account: Self.unifiedKeychainAccount) {
+            return unified
+        }
+        if let unifiedFile = try loadUnifiedTokenFile() {
+            return unifiedFile
+        }
+        return try loadKeychainEntry(account: Self.keychainAccount)
+    }
+
+    private func loadKeychainEntry(account: String) throws -> AntigravityKeychainToken? {
         let raw: String?
         do {
             raw = try keychain.readGenericPassword(
                 service: Self.keychainService,
-                account: Self.keychainAccount
+                account: account
             )
         } catch {
             AppLog.error(LogTag.auth("antigravity"), "keychain credential read failed")
@@ -49,6 +68,22 @@ struct AntigravityAuthStore: Sendable {
         guard let raw else { return nil }
         guard let token = Self.extractToken(fromKeychainRaw: raw) else {
             AppLog.error(LogTag.auth("antigravity"), "keychain credential is malformed")
+            throw AntigravityError.invalidCredentialData
+        }
+        return token
+    }
+
+    private func loadUnifiedTokenFile() throws -> AntigravityKeychainToken? {
+        let raw: String?
+        do {
+            raw = try files.readTextIfPresent(Self.unifiedTokenFilePath)
+        } catch {
+            AppLog.error(LogTag.auth("antigravity"), "unified token file read failed")
+            throw AntigravityError.credentialStoreUnreadable
+        }
+        guard let raw else { return nil }
+        guard let token = Self.extractToken(fromKeychainRaw: raw) else {
+            AppLog.error(LogTag.auth("antigravity"), "unified token file is malformed")
             throw AntigravityError.invalidCredentialData
         }
         return token
