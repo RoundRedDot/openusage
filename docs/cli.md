@@ -6,15 +6,19 @@ app running. The output contains stable scalar limits and balances, not UI rows,
 charts, or spend-history tiles.
 
 ```sh
-openusage                 # every enabled provider, refreshing stale cache entries
-openusage codex           # one provider, refreshing when its cache is stale
+openusage                 # check enabled providers
+openusage codex           # check one provider for new local usage
 openusage codex --force   # refresh through the shared provider engine, cache, print, exit
 ```
 
 The command and app import the same providers, authentication stores, pricing, refresh coordinator, and
-snapshot cache. A normal read reuses snapshots less than five minutes old and refreshes missing or stale
-ones. It does not talk to the menu-bar app, so it can print a newer account set than the one still on
-screen.
+snapshot cache. A normal read reuses snapshots less than five minutes old. Older or missing entries
+follow the [automatic refresh rules](refreshing.md). Codex, Grok and Antigravity need new local
+usage and a ten-minute gap between automatic quota requests. Codex can read limits directly
+from a verified local turn. Use `openusage codex --force` for the full reset credit list.
+Ark needs an explicit refresh. A normal read
+can therefore return stale quota or omit a card with no quota yet. It runs independently of the
+menu-bar app. Use `--force` to bypass the interval and activity checks. Server cooldowns still apply.
 
 `--force` first asks the running app, at `http://127.0.0.1:6736`, to re-read Claude accounts and refresh.
 When that app answers 200, the command prints the app's limits and does not fetch again. A named provider
@@ -28,7 +32,7 @@ A provider argument names providers by plain string matching, exactly like the
 [local HTTP API](local-http-api.md): an exact provider ID names that provider, and a family ID
 (`claude`, `codex`) names every account card of that family — with one account that's exactly the one
 card, so existing usage keeps working unchanged as multi-account support arrives. The output envelope
-contains every matched provider; an ID that names nothing exits with an error. There is no aliasing
+contains every matched provider with a quota snapshot; an ID that names nothing exits with an error. There is no aliasing
 or account-picking logic.
 
 ## Install on `PATH`

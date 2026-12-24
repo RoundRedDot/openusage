@@ -23,9 +23,8 @@ struct CodexHistoryClaims: Equatable, Sendable {
     var ownsNoHome = false
 }
 
-/// The Codex homes account cards divide between them. Rollouts never record the paying account, so a
-/// home's history belongs to whoever is signed in there now: a switch in a shared home moves that
-/// home's whole history to the new login, which is the accepted trade-off.
+/// Spending follows the current login for each home because older rollouts lack an account.
+/// A quota observation has a stricter rule: both its workspace and user must match.
 struct CodexHistoryHomes: Equatable, Sendable {
     /// Every home any account card may own, standardized, including `defaultHome`.
     let homes: [String]

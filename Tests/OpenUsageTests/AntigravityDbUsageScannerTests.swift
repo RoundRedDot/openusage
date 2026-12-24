@@ -31,6 +31,7 @@ final class AntigravityDbUsageScannerTests: XCTestCase {
 
         let result = await scanner.scan(now: now, pricing: TestPricing.bundled)
         let scan = try XCTUnwrap(result)
+        XCTAssertEqual(scan.latestUsageAt, Date(timeIntervalSince1970: TimeInterval(timestamp)))
         XCTAssertTrue(scan.unknownModelsByDay.isEmpty)
         XCTAssertEqual(scan.modelUsage?.daily.first?.models.map(\.model), ["gemini-3.1-pro"])
     }

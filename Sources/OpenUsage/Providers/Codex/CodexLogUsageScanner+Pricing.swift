@@ -33,6 +33,7 @@ extension CodexLogUsageScanner {
                 cached: event.cached, output: event.output, reasoning: event.reasoning, total: event.total
             )
             guard seen.insert(key).inserted else { continue }
+            accumulator.recordUsage(at: event.timestamp)
 
             let day = DailyUsageAccumulator.dayKey(from: event.timestamp)
             // One trimmed slug for pricing, the unknown-model warning, and the breakdown key alike —

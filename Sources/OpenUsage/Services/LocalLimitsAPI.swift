@@ -9,7 +9,7 @@ enum LocalLimitsAPI {
     static func encode(providerIDs: [String], state: LocalUsageAPI.State) -> Data {
         var providers: [String: WireProvider] = [:]
         for providerID in providerIDs {
-            guard let snapshot = state.snapshots[providerID] else { continue }
+            guard let snapshot = state.snapshots[providerID], snapshot.quotaFetchedAt != nil else { continue }
             let descriptors = state.limitDescriptors[providerID] ?? []
             providers[providerID] = WireProvider(
                 snapshot: snapshot,
@@ -71,7 +71,10 @@ enum LocalLimitsAPI {
             for descriptor in descriptors {
                 guard let line = snapshot.line(label: descriptor.metricLabel) else { continue }
                 for resource in descriptor.limitResources {
-                    if let value = WireResource(resource: resource, line: line) {
+                    if var value = WireResource(resource: resource, line: line) {
+                        if resource.key == "rateLimitResets", let date = snapshot.resetCreditsFetchedAt {
+                            value.fetchedAt = OpenUsageISO8601.string(from: date)
+                        }
                         resources[resource.key] = value
                     }
                 }
@@ -83,6 +86,7 @@ enum LocalLimitsAPI {
     private struct WireResource: Encodable {
         let kind: LimitResourceDescriptor.Kind
         let unit: String
+        var fetchedAt: String?
         var used: Double?
         var available: Double?
         var limit: Double?

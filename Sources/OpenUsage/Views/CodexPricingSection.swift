@@ -98,8 +98,7 @@ struct CodexPricingSection: View {
                     guard !Task.isCancelled else { return }
                 }
                 for providerID in providerIDs {
-                    dataStore.clearFailureBackoff(for: providerID)
-                    await dataStore.refresh(providerID: providerID, force: true)
+                    await dataStore.refresh(providerID: providerID, localHistoryOnly: true)
                 }
             }
         }

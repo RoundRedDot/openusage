@@ -83,8 +83,11 @@ The UI reads from a few observable stores:
 - `ICloudUsageSyncStore` — one coordinated, atomic history file per Mac, iCloud metadata notifications,
   and the visible device/error state. File access is injected for lifecycle and failure tests.
 
-Refresh runs on a timer in `AppContainer`; each pass respects the cache, so the network is only hit once a
-snapshot has actually expired.
+The timer in `AppContainer` checks the cache every five minutes. On a miss, `WidgetDataStore`
+runs local usage scans before automatic quota queries for Codex, Grok and Antigravity.
+A verified Codex turn can supply quota directly. The snapshot keeps a separate timestamp for
+reset credits and a local fingerprint to prevent reusing those credits across accounts.
+The app and CLI share [activity and cooldown rules](refreshing.md). Ark is manual only.
 
 Providers with spend tiles carry an explicit history scope beside their export descriptors. Machine-local
 sources can be summed across device files; account-wide sources such as Cursor cannot. `WidgetDataStore`

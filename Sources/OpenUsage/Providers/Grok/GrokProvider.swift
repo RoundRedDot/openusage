@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class GrokProvider: ProviderRuntime {
+final class GrokProvider: ActivityQuotaProvider {
     let provider = Provider(
         id: "grok",
         displayName: "Grok",
@@ -51,6 +51,11 @@ final class GrokProvider: ProviderRuntime {
         await loadOffMainActor { [authStore] in
             ((try? authStore.loadAuthCandidates()) ?? []).isEmpty == false
         }
+    }
+
+    func scanActivity() async -> QuotaActivity? {
+        guard let scan = await logUsageScanner.scan(daysBack: 30, now: now(), pricing: await pricing()) else { return nil }
+        return QuotaActivity(sourceNote: "From your Grok logs (estimated)", scan: scan)
     }
 
     func refresh() async -> ProviderSnapshot {
@@ -109,13 +114,8 @@ final class GrokProvider: ProviderRuntime {
 
         // Local spend tiles from completed session turns. Recorded Grok costs win when available;
         // older turns without a carried cost use the shared pricing store.
-        var usageHistory: ProviderUsageHistory?
-        if let scan = await logUsageScanner.scan(daysBack: 30, now: now(), pricing: await pricing()) {
-            usageHistory = ProviderUsageHistory(
-                series: scan.series,
-                modelUsage: scan.modelUsage,
-                unknownModelsByDay: scan.unknownModelsByDay
-            )
+        let usageHistory = await currentActivity()?.usageHistory
+        if let scan = usageHistory {
             SpendTileMapper.appendTokenUsage(
                 scan.series,
                 to: &mapped.lines,

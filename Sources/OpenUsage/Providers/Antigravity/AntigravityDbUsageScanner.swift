@@ -239,6 +239,7 @@ actor AntigravityDbUsageScanner {
         let inputAndCached = event.inputTokens.addingReportingOverflow(event.cacheReadTokens)
         let total = inputAndCached.partialValue.addingReportingOverflow(event.outputTokens)
         guard !inputAndCached.overflow, !total.overflow, total.partialValue > 0 else { return }
+        accumulator.recordUsage(at: date)
 
         let day = DailyUsageAccumulator.dayKey(from: date)
         let tokens = TokenBreakdown(

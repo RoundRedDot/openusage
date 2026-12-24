@@ -61,6 +61,7 @@ final class OpenCodeCodexUsageScannerTests: XCTestCase {
         ).scan(now: now, pricing: pricing)
 
         let day = try XCTUnwrap(scan?.series.daily.first)
+        XCTAssertEqual(scan?.latestUsageAt, OpenUsageISO8601.date(from: "2026-07-12T10:00:00.000Z"))
         XCTAssertEqual(day.totalTokens, 150)
         // 100*$2/M + 20*$0.20/M + (20+10)*$10/M.
         XCTAssertEqual(day.costUSD ?? -1, 0.000504, accuracy: 0.0000001)

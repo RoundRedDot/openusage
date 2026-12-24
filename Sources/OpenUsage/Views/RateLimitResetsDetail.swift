@@ -20,6 +20,7 @@ struct RateLimitResetsDetail: View {
     /// no credits (empty state); > 0 → credits we have but whose expiry times weren't fetched.
     let count: Int
     let expiries: [Date]
+    let fetchedAt: Date?
     /// Reports whether the cursor is inside the popover, so the trigger keeps it open while the cursor
     /// travels from the inline value into the popover, and closes once it leaves both.
     var onHoverChange: (Bool) -> Void
@@ -71,6 +72,11 @@ struct RateLimitResetsDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let fetchedAt {
+                Text(L10n.format("Last checked %@", fetchedAt.formatted(date: .abbreviated, time: .shortened)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if let banner {
                 bannerView(banner)
                     // Unfold from the top edge as the claimed node collapses below — one combined motion.

@@ -112,7 +112,9 @@ enum LocalUsageAPI {
             try container.encode(snapshot.providerID, forKey: .providerId)
             try container.encode(snapshot.displayName, forKey: .displayName)
             try container.encode(snapshot.plan, forKey: .plan)
-            try container.encode(snapshot.lines.map(WireLine.init), forKey: .lines)
+            try container.encode(snapshot.lines.map { line in
+                WireLine(line, fetchedAt: line.label == "Rate Limit Resets" ? snapshot.resetCreditsFetchedAt : nil)
+            }, forKey: .lines)
             try container.encode(OpenUsageISO8601.string(from: snapshot.refreshedAt), forKey: .fetchedAt)
         }
     }
@@ -120,14 +122,20 @@ enum LocalUsageAPI {
     private struct WireLine: Encodable {
         let line: MetricLine
 
-        init(_ line: MetricLine) { self.line = line }
+        let fetchedAt: Date?
+
+        init(_ line: MetricLine, fetchedAt: Date?) {
+            self.line = line
+            self.fetchedAt = fetchedAt
+        }
 
         enum CodingKeys: String, CodingKey {
-            case type, label, value, used, limit, format, resetsAt, periodDurationMs, color, subtitle, text, points, note
+            case type, label, value, used, limit, format, resetsAt, periodDurationMs, color, subtitle, text, points, note, fetchedAt
         }
 
         func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encodeIfPresent(fetchedAt.map(OpenUsageISO8601.string(from:)), forKey: .fetchedAt)
             switch line {
             case .text(let label, let value, let color, let subtitle):
                 try container.encode("text", forKey: .type)

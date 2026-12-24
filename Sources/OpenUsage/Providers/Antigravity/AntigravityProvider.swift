@@ -14,7 +14,7 @@ import Foundation
 /// pools and the weekly windows); builds without it fall back to the legacy per-model endpoints,
 /// which are 5h-only — the weekly meters read "No data" there.
 @MainActor
-final class AntigravityProvider: ProviderRuntime {
+final class AntigravityProvider: ActivityQuotaProvider {
     let provider = Provider(id: "antigravity", displayName: "Antigravity", icon: .providerMark("antigravity"))
 
     let authStore: AntigravityAuthStore
@@ -81,18 +81,17 @@ final class AntigravityProvider: ProviderRuntime {
         }
     }
 
+    func scanActivity() async -> QuotaActivity? {
+        guard let scan = await dbUsageScanner.scan(daysBack: 30, now: now(), pricing: await pricing()) else { return nil }
+        return QuotaActivity(sourceNote: Self.usageSourceNote, scan: scan)
+    }
+
     func refresh() async -> ProviderSnapshot {
         do {
             var result = try await probe()
             let refreshedAt = now()
-            var usageHistory: ProviderUsageHistory?
-
-            if let scan = await dbUsageScanner.scan(daysBack: 30, now: refreshedAt, pricing: await pricing()) {
-                usageHistory = ProviderUsageHistory(
-                    series: scan.series,
-                    modelUsage: scan.modelUsage,
-                    unknownModelsByDay: scan.unknownModelsByDay
-                )
+            let usageHistory = await currentActivity()?.usageHistory
+            if let scan = usageHistory {
                 SpendTileMapper.appendTokenUsage(
                     scan.series,
                     to: &result.lines,

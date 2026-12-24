@@ -112,3 +112,29 @@ private final class LoopbackTLSDelegate: NSObject, URLSessionDelegate, @unchecke
     }
 }
 
+extension HTTPResponse {
+    func retryAfterSeconds(now: Date) -> Int? {
+        guard let raw = header("retry-after")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty
+        else {
+            return nil
+        }
+        if let seconds = Int(raw), seconds >= 0 {
+            return seconds
+        }
+        if let date = HTTPDateFormatter.date(from: raw) {
+            return max(0, Int(ceil(date.timeIntervalSince(now))))
+        }
+        return nil
+    }
+}
+
+private enum HTTPDateFormatter {
+    static func date(from value: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss zzz"
+        return formatter.date(from: value)
+    }
+}

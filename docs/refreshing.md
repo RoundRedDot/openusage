@@ -2,10 +2,24 @@
 
 ## When data updates
 
-- All enabled providers refresh together: once at launch, then every 5 minutes (a fixed cadence — there's no setting for it). Opening the popover does not start a second automatic pass. Providers fetch in parallel, so fast cards update without waiting for a slow one; close-together results are briefly grouped so a burst shows as one update and is saved once (adapted from Runway (mstallone/runway) #47, MIT). The batch itself still finishes only after every provider returns; notifications, history sync, and the next five-minute wait begin after that point.
-- Turning a provider on (yourself in Customize, or automatically by first-launch/new-provider detection) fetches it promptly instead of waiting out the interval — even when the change lands in the middle of a refresh that's already running.
-- The Dashboard and Settings footer shows `Next update in Nm`. **Clicking it (or pressing ⌘R while that footer is present)** refreshes immediately, skipping the cache.
-- The one-shot `openusage` command reuses this same persisted cache for five minutes, refreshes missing or stale entries without starting the app, and exits. `openusage --force` asks the running menu-bar app to do that refresh when something is listening on its local API. Only a refused connection refreshes in the command's own process. A timeout or an error from an app that answered is a command failure, not a second refresh. See [CLI](cli.md).
+OpenUsage checks enabled cards at launch, every five minutes, and when a provider is enabled.
+Opening the popover does not trigger another check. The footer counts down to the next check.
+Providers run in parallel. The next five-minute wait begins when the batch finishes.
+
+- **Codex, Grok and Antigravity** check local usage records first. An automatic quota request needs
+  new usage for that card and at least ten minutes since the last quota update or attempt.
+  Messages during the wait are grouped into one request at the next eligible check, even if you
+  stop chatting. On a first launch without a previous check, only activity in the last ten minutes
+  triggers a request. A failed attempt needs new activity or a manual retry.
+- **[Codex](providers/codex.md)** can use limits saved with the latest turn when the workspace
+  and user match. This takes no network request. The reset count keeps its own check time.
+  Only manual refresh and the refresh after using a reset request the separate reset list.
+- **Ark** only runs `arkcli usage plan` on explicit refresh or connection.
+- **Oh My Pi and pi** still update from local files. Other providers keep their usual schedule.
+- **Manual refresh** via the footer, ⌘R, a card or `openusage --force` skips the activity and
+  interval checks. A server rate limit still applies. A manual query restarts that card's interval.
+- A regular [CLI read](cli.md) follows the same automatic rules. Use manual refresh to see changes
+  made on another device or in a client that does not write local usage records.
 - An explicit refresh (the footer, ⌘R, or a card's Refresh) also re-reads Claude accounts before it fetches. A Claude card added, removed, or switched since launch updates the menu bar in place. Pins, order, and toggles stay with the card, including a card that was removed and later returns with every metric off and every pin removed. Those choices also survive quitting and reopening while the card is absent, and the card stays off the dashboard until the account comes back. Codex account changes still apply at launch. The five-minute timer does not re-read accounts. A fetch that was already running for the previous account is dropped instead of being shown on the card that replaced it. A manual refresh that finds that fetch still running waits for it instead of treating the previous cache as a new result.
 - While a provider is fetching, a small spinner appears next to its name (and one shows in the footer beside the countdown), so you can tell a refresh is in flight rather than wondering if the numbers are stale.
 - With [iCloud Sync](icloud-sync.md) on, a refresh batch writes one machine-history file after the whole
@@ -21,7 +35,10 @@ signed in at the provider's default home between launches, the previous account'
 discarded at the next launch (the card starts empty and fills on its first fetch) instead of briefly
 showing the old account's limits and plan under the new login.
 
-A cached value only counts as *fresh* (skip-a-refresh fresh) when it was fetched **during the current running session**. So a value cached in an earlier session always re-fetches on the first pass after launch — you still see it instantly, but the app never waits out the old interval before getting live numbers. This matters after an update: a new app version refreshes right away instead of showing the previous version's data until its interval lapses. Within a session, a freshly fetched value then counts as fresh for one refresh interval before the next pass re-fetches it.
+The app checks its cache again on launch. For activity-based cards the ten-minute limit survives
+restarts and is shared with the CLI. Updating local spend, recalculating Codex prices or rolling
+over to a new day does not advance the quota timestamp. A card can show local spend before its
+first quota query. Other providers still refresh on launch even if their saved values are recent.
 
 Claude, Codex, and pi spend history has a separate local-log parse cache under
 `~/Library/Application Support/OpenUsage/log-scan-cache/`. It stores parsed usage events before OpenUsage
@@ -38,6 +55,9 @@ The append-only scanner is adapted from Runway (mstallone/runway, MIT). The Code
 event markers in one pass, also adapted from Runway #45.
 
 ## When a fetch fails
+
+Codex, Grok and Antigravity honor HTTP 429 `Retry-After` across restarts. Without a usable header
+they wait ten minutes. The cooldown also applies to manual requests.
 
 A failed refresh **never wipes your data**: the last good values stay on screen, and a small warning triangle appears next to the provider's name — hover it for the error message (e.g. "Not logged in"). The error clears on the next successful refresh.
 
@@ -63,4 +83,6 @@ Some logins live in your macOS Keychain, and macOS asks before OpenUsage can rea
 
 ## Stale data
 
-Because a failed refresh keeps the last good values on screen, those values can persist if refreshes keep failing — so a plan or limit that changed on the provider's side could otherwise keep showing the old figures indefinitely. To make that obvious, a small **"Outdated"** tag appears next to the provider's name once its data is more than a couple of refresh cycles old (about ten minutes); hover it for the precise age ("Last updated 3h ago"). The tag stays short so it never crowds a long plan name. When you see it, the numbers below are from that earlier time, not live — usually because the provider is failing to refresh (check the warning triangle) or the Mac was asleep. A successful refresh clears it.
+An **Outdated** tag appears after about ten minutes. Hover to see the age of the last quota
+update. This is normal on idle or manual-only cards. Local spend can still change while quota
+stays at its last known value. Check the warning triangle for errors or refresh manually.

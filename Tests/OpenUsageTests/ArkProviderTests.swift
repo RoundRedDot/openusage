@@ -166,6 +166,19 @@ final class ArkUsageMapperTests: XCTestCase {
 
 @MainActor
 final class ArkProviderTests: XCTestCase {
+    func testAutomaticChecksNeverRunArkCLIAndForceStillDoes() async throws {
+        let runner = ScriptedProcessRunner(.success(ProcessResult(exitCode: 0, stdout: "{}", stderr: "")))
+        let provider = makeProvider(runner: runner)
+        let suite = "ArkRefresh.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let reader = UsageReader(userDefaults: defaults, providers: [provider])
+        _ = try await reader.read(providerID: "ark")
+        XCTAssertTrue(runner.calls.isEmpty)
+        _ = try await reader.read(providerID: "ark", force: true)
+        XCTAssertEqual(runner.calls.map(\.arguments), [["usage", "plan"]])
+    }
+
     func testRefreshReadsUsagePlanAndMapsBothProducts() async throws {
         let runner = ScriptedProcessRunner(.success(ProcessResult(
             exitCode: 0,

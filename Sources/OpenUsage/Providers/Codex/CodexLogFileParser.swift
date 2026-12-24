@@ -15,6 +15,7 @@ struct CodexLogFileParser: Sendable {
         var currentTierIsFast = false
         var currentTierIsUltrafast = false
         var sawSessionMeta = false
+        var quotaOwner: String?
         var replayGate: ChildReplayGate?
     }
 
@@ -65,6 +66,13 @@ struct CodexLogFileParser: Sendable {
             // A child rollout also replays its parent's metadata; only its first metadata is its own.
             if type == "session_meta", !state.sawSessionMeta {
                 state.sawSessionMeta = true
+                if let payload, payload["account_scoped"] as? Bool == true,
+                   payload["model_provider"] as? String == "openai" {
+                    state.quotaOwner = CodexQuotaOwner.fingerprint(
+                        account: payload["creator_account_id"] as? String,
+                        user: payload["creator_user_id"] as? String
+                    )
+                }
                 if let payload, CodexLogUsageScanner.isChildSessionMeta(payload) {
                     if let timestampRaw = (object["timestamp"] as? String)?.trimmingCharacters(in: .whitespaces),
                        let created = OpenUsageISO8601.date(from: timestampRaw) {
@@ -137,7 +145,8 @@ struct CodexLogFileParser: Sendable {
                 reasoning: usage.reasoning,
                 total: usage.total,
                 isFast: state.currentTierIsFast,
-                isUltrafast: state.currentTierIsUltrafast
+                isUltrafast: state.currentTierIsUltrafast,
+                quota: CodexLogQuota(payload: payload, owner: state.quotaOwner)
             ))
         }
         return events

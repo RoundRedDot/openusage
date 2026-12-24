@@ -102,8 +102,8 @@ struct PopoverFooter: View {
         let totalSeconds = Int(remaining.rounded(.up))
         if totalSeconds >= 60 {
             let minutes = Int((Double(totalSeconds) / 60).rounded(.up))
-            return L10n.format("Next update in %dm", minutes)
+            return L10n.format("Next check in %dm", minutes)
         }
-        return L10n.format("Next update in %ds", totalSeconds)
+        return L10n.format("Next check in %ds", totalSeconds)
     }
 }

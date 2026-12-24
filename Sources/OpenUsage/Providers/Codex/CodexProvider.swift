@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class CodexProvider: ProviderRuntime {
+final class CodexProvider: ActivityQuotaProvider {
     static func makeProvider(id: String = "codex", displayName: String = "Codex") -> Provider {
         Provider(id: id, displayName: displayName, icon: .providerMark("codex"), links: [
             .init(label: "Status", url: "https://status.openai.com/"),
@@ -12,7 +12,7 @@ final class CodexProvider: ProviderRuntime {
     let provider: Provider
     let historyScope: CodexHistoryScope
 
-    private let localHistory = CodexHistoryRefresh<CodexLocalHistory>()
+    private let localHistory = CodexHistoryRefresh<QuotaActivity>()
     let localHistoryWait: Duration
 
     let authStore: CodexAuthStore
@@ -166,33 +166,25 @@ final class CodexProvider: ProviderRuntime {
         let response = try await fetchUsageWithRetry(accessToken: accessToken, authState: &authState, onDisk: &onDisk)
         // The access token may have rotated during the usage fetch's refresh-and-retry; read the live one.
         let currentToken = authState.auth.tokens?.accessToken ?? accessToken
-        let resetCredits = await fetchResetCreditsBestEffort(
+        let automatic = QuotaRefresh.current != nil && !ProviderRefreshContext.isManual
+        let resetCredits = automatic ? nil : await fetchResetCreditsBestEffort(
             accessToken: currentToken,
             accountID: authState.auth.tokens?.accountID
         )
         let mapped = try CodexUsageMapper.mapUsageResponse(response, resetCredits: resetCredits, now: now())
 
-        return await snapshot(mapped: mapped)
+        var result = await snapshot(mapped: mapped)
+        result.codexQuotaOwner = CodexQuotaOwner.fingerprint(auth: authState.auth)
+        if result.line(label: "Rate Limit Resets") != nil { result.resetCreditsFetchedAt = result.refreshedAt }
+        if automatic || result.resetCreditsFetchedAt == nil {
+            result.retainCodexResets(from: QuotaRefresh.current?.previous)
+        }
+        return result
     }
 
     func snapshot(mapped initial: CodexMappedUsage) async -> ProviderSnapshot {
         var mapped = initial
-        // pi logs name a provider family, not an account card.
-        let piCardID = ProviderAccountID.family(of: provider.id)
-        let history = await localHistory.value(wait: localHistoryWait) {
-            [pricing, fallbackModel, historyScope, authStore, logUsageScanner, piUsageScanner,
-             openCodeUsageScanner, now] in
-            let claims = await Self.historyClaims(scope: historyScope, authStore: authStore,
-                                                  logUsageScanner: logUsageScanner)
-            return await Self.scanLocalHistory(
-                claims: claims,
-                // Pi usage folds in only when `PiProviderMapping.foldsIntoProviderCards` is on; it is off so
-                // that spend stays on the pi card and is not counted here as well.
-                claimsPiUsage: historyScope.claimsPiUsage && PiProviderMapping.foldsIntoProviderCards,
-                piCardID: piCardID, pricing: pricing, fallbackModel: fallbackModel, logUsageScanner: logUsageScanner,
-                piUsageScanner: piUsageScanner, openCodeUsageScanner: openCodeUsageScanner, now: now
-            )
-        }
+        let history = await currentActivity()
         if let history, let usage = history.usageHistory {
             // A retained scan may be collected on a later day; project Today/Yesterday at collection.
             SpendTileMapper.appendTokenUsage(
@@ -218,9 +210,23 @@ final class CodexProvider: ProviderRuntime {
         )
     }
 
-    private struct CodexLocalHistory: Sendable {
-        var sourceNote: String
-        var usageHistory: ProviderUsageHistory?
+    func scanActivity() async -> QuotaActivity? {
+        // pi logs name a provider family, not an account card.
+        let piCardID = ProviderAccountID.family(of: provider.id)
+        return await localHistory.value(wait: localHistoryWait) {
+            [pricing, fallbackModel, historyScope, authStore, logUsageScanner, piUsageScanner,
+             openCodeUsageScanner, now] in
+            let claims = await Self.historyClaims(scope: historyScope, authStore: authStore,
+                                                  logUsageScanner: logUsageScanner)
+            return await Self.scanLocalHistory(
+                claims: claims, authStore: authStore,
+                // Pi usage folds in only when `PiProviderMapping.foldsIntoProviderCards` is on; it is off so
+                // that spend stays on the pi card and is not counted here as well.
+                claimsPiUsage: historyScope.claimsPiUsage && PiProviderMapping.foldsIntoProviderCards,
+                piCardID: piCardID, pricing: pricing, fallbackModel: fallbackModel, logUsageScanner: logUsageScanner,
+                piUsageScanner: piUsageScanner, openCodeUsageScanner: openCodeUsageScanner, now: now
+            )
+        }
     }
 
     private static func historyClaims(
@@ -236,6 +242,7 @@ final class CodexProvider: ProviderRuntime {
 
     private static func scanLocalHistory(
         claims: CodexHistoryClaims,
+        authStore: CodexAuthStore,
         claimsPiUsage: Bool,
         piCardID: String,
         pricing: @Sendable () async -> ModelPricing,
@@ -244,12 +251,12 @@ final class CodexProvider: ProviderRuntime {
         piUsageScanner: PiUsageScanner,
         openCodeUsageScanner: OpenCodeCodexUsageScanner,
         now: @Sendable () -> Date
-    ) async -> CodexLocalHistory {
+    ) async -> QuotaActivity {
         let pricing = await pricing()
         // Three independent local sources: reading rollout files, pi's JSONL, and OpenCode's SQLite
         // concurrently keeps the slowest one — not their sum — on the background scan's path.
         let selectedFallbackModel = fallbackModel()
-        async let native = logUsageScanner.scan(
+        async let native = logUsageScanner.scanWithQuota(
             homes: claims.logHomes, now: now(), pricing: pricing, fallbackModel: selectedFallbackModel
         )
         async let pi = claimsPiUsage ? piUsageScanner.scan(
@@ -260,9 +267,11 @@ final class CodexProvider: ProviderRuntime {
         let (nativeScan, piScan, openCodeScan) = await (native, pi, openCode)
         let baseNote = Self.localUsageSourceNote(hasPi: piScan != nil, hasOpenCode: openCodeScan != nil)
         var usageHistory: ProviderUsageHistory?
+        var latestUsageAt: Date?
         // Cancellation must not publish a partial combined history.
         if !Task.isCancelled {
-            if let scan = DailyUsageAccumulator.merged([nativeScan, piScan, openCodeScan]) {
+            if let scan = DailyUsageAccumulator.merged([nativeScan?.usage, piScan, openCodeScan]) {
+                latestUsageAt = scan.latestUsageAt
                 usageHistory = ProviderUsageHistory(
                     series: scan.series, modelUsage: scan.modelUsage,
                     unknownModelsByDay: scan.unknownModelsByDay,
@@ -277,7 +286,19 @@ final class CodexProvider: ProviderRuntime {
         }
 
         AppLog.info(LogTag.plugin("codex"), "local history scan completed")
-        return CodexLocalHistory(sourceNote: baseNote, usageHistory: usageHistory)
+        var activity = QuotaActivity(sourceNote: baseNote, usageHistory: usageHistory, latestUsageAt: latestUsageAt)
+        if let quota = nativeScan?.quota, let latestUsageAt, nativeScan?.usage.latestUsageAt == latestUsageAt {
+            activity.localQuota = { provider, previous, date in
+                // A deferred scan may have crossed a login change. Recheck the preferred file
+                // credential at consumption without unlocking the Keychain or refreshing a token.
+                let owner = await loadOffMainActor {
+                    authStore.loadAuthCandidates().first.flatMap { CodexQuotaOwner.fingerprint(auth: $0.auth) }
+                }
+                guard owner == quota.owner else { return nil }
+                return quota.snapshot(for: provider, observedAt: latestUsageAt, previous: previous, now: date)
+            }
+        }
+        return activity
     }
 
     private static func localUsageSourceNote(hasPi: Bool, hasOpenCode: Bool) -> String {

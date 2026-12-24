@@ -25,7 +25,7 @@ struct CodexUsageClient: Sendable {
             "&client_id=\(Self.clientID.urlFormEncoded)" +
             "&refresh_token=\(refreshToken.urlFormEncoded)"
 
-        let response = try await http.send(HTTPRequest(
+        let response = try await http.sendQuota(HTTPRequest(
             method: "POST",
             url: Self.refreshURL,
             headers: ["Content-Type": "application/x-www-form-urlencoded"],
@@ -86,7 +86,7 @@ struct CodexUsageClient: Sendable {
             headers["ChatGPT-Account-Id"] = accountID
         }
 
-        return try await http.send(HTTPRequest(
+        return try await http.sendQuota(HTTPRequest(
             method: "GET",
             url: Self.usageURL,
             headers: headers,
@@ -110,7 +110,7 @@ struct CodexUsageClient: Sendable {
             headers["ChatGPT-Account-Id"] = accountID
         }
 
-        return try await http.send(HTTPRequest(
+        return try await http.sendQuota(HTTPRequest(
             method: "GET",
             url: Self.resetCreditsURL,
             headers: headers,

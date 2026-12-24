@@ -13,20 +13,36 @@ import os
 /// cancellation-aware). What the deadline guarantees is that the *store* stops waiting.
 @MainActor
 enum ProviderRefreshDeadline {
-    /// The refreshed snapshot, or `nil` if `timeout` elapsed first.
+    enum Result {
+        case localOnly
+        case fetched(ProviderSnapshot)
+    }
+
+    /// The refresh result, or `nil` if `timeout` elapsed first.
     static func snapshot(
         from provider: ProviderRuntime,
         force: Bool,
+        quota: QuotaRefresh?,
+        localHistoryOnly: Bool,
         timeout: TimeInterval
-    ) async -> ProviderSnapshot? {
-        let work = Task { @MainActor in
-            await ProviderRefreshContext.$isManual.withValue(force) {
-                await provider.refresh()
+    ) async -> Result? {
+        let work = Task { @MainActor () -> Result in
+            if let quota, let tracked = provider as? ActivityQuotaProvider {
+                if !force, !(await quota.shouldFetch(tracked, localHistoryOnly: localHistoryOnly)) { return .localOnly }
+                if quota.isThrottled {
+                    return .fetched(.error(provider: provider.provider, error: QuotaCooldownError()))
+                }
+                quota.recordAttempt()
+            }
+            return await QuotaRefresh.$current.withValue(quota) {
+                await ProviderRefreshContext.$isManual.withValue(force) {
+                    .fetched(await provider.refresh())
+                }
             }
         }
         let claim = ContinuationClaim()
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<ProviderSnapshot?, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Result?, Never>) in
                 // Detached, so a busy MainActor can't delay the one thing that bounds the wait.
                 let deadline = Task.detached {
                     try? await Task.sleep(for: .seconds(timeout))

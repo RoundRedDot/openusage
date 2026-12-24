@@ -2,6 +2,9 @@
 
 Tracks pool quotas for Antigravity (Google's AI IDE) using credentials the app or the `agy` CLI already stored on your Mac.
 
+OpenUsage checks for new local Antigravity generation records before querying limits. Automatic queries
+are at least ten minutes apart. Use [manual refresh](../refreshing.md) for activity on other devices.
+
 ## What it tracks
 
 Antigravity reports two shared quota pools, each with a rolling 5-hour and a weekly window. Eligible accounts can also have a separate Gemini 4 Argon weekly quota:

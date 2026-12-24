@@ -75,8 +75,8 @@ account once in xswap or pi so the tool renews its own token, then refresh OpenU
 
 ### Whose spending goes on which card
 
-Codex session logs don't say which account ran them, so OpenUsage goes by folder: each Codex home's
-spending goes to the account signed in to that home right now.
+Older sessions can lack account information. OpenUsage assigns each folder's spending to the
+account currently signed in to that Codex home.
 
 - An `xswap run` account home counts for its own account.
 - The main home (`~/.codex` or `$CODEX_HOME`) counts for whoever is signed in there now. After
@@ -119,6 +119,22 @@ For supported GPT-5.4, GPT-5.5, GPT-5.6, and GPT-6 models, requests above 272k i
   deliberately excluded from Codex subscription totals. Logging out of OpenCode 2 stops attribution
   for that channel even though the older `auth.json` entry stays on disk.
 
+## How limits update
+
+OpenUsage can read quota saved with the latest local turn even when Codex is closed. No status
+line or background Codex process is required. A recent turn (up to ten minutes old) must match
+both the workspace and user in the current file login. It must include a valid weekly window,
+a credit balance and any previously known session window. A missing Spark window also requires
+an online update if the account had one before. OpenUsage never searches older turns for a match.
+
+When this check succeeds, the turn time becomes the quota timestamp and no request is made.
+Otherwise the [automatic refresh rules](../refreshing.md) apply. Use manual refresh for activity
+on another machine or for changes made after the last local turn.
+
+The reset count and expiry dates keep their own **Last checked** time. Local updates reuse them
+only for the same verified account. If an older cache has no verifiable owner, refresh manually
+to load the count. Automatic updates never request the separate list of reset credits.
+
 ## Under the hood
 
 `GET https://chatgpt.com/backend-api/wham/usage` with the Codex OAuth token; refresh via `auth.openai.com`. A 401/403 triggers one token refresh and retry. Session and Weekly are classified by each usage window's duration rather than by its primary/secondary slot. This matters when Codex temporarily removes one limit and moves the remaining weekly window into the primary slot. Payloads without a recognized duration retain the primary-as-Session and secondary-as-Weekly compatibility fallback; response headers fill percentages missing from the corresponding window.
@@ -131,7 +147,7 @@ Spark and Spark Weekly come from the same response's `additional_rate_limits` ar
 
 OpenUsage preserves Codex's reported `used_percent` verbatim. If the API reports 1% used for an untouched window, the app shows 99% left; if it reports 0%, the app shows 100% left. Codex rows use the normal reset label rather than inferring a special "Not started" state. Burn-rate pacing still waits until enough of the window has elapsed — and until something has actually been used — to make a useful projection.
 
-The "Rate Limit Resets" row shows the on-demand reset-credit count, e.g. `2 available`, with a colored dot for the soonest credit's expiry — blue beyond a week, yellow within a week, red within 48 hours. OpenUsage also makes a best-effort `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` call — the dedicated endpoint that lists each credit's expiry — and surfaces those in a popover when you hover the value: a timeline of each reset, soonest-first — a numbered color dot, the exact expiry time (`Jul 12 at 5:30 PM`), and the countdown to it (`12d 18h`) on the trailing edge. When no credits are available it reads `0 available` and the popover shows `You have no rate limit resets`. If the dedicated call fails, the row falls back to the count embedded in the usage body (`rate_limit_reset_credits.available_count`); since that body carries no per-credit expiries, the popover states the count (`N available`) and notes that expiry times are unavailable rather than implying there are none.
+The "Rate Limit Resets" row shows the on-demand reset-credit count, e.g. `2 available`, with a colored dot for the soonest credit's expiry — blue beyond a week, yellow within a week, red within 48 hours. On manual refresh or after using a reset, OpenUsage makes a best-effort `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` call — the dedicated endpoint that lists each credit's expiry — and surfaces those in a popover when you hover the value: a timeline of each reset, soonest-first — a numbered color dot, the exact expiry time (`Jul 12 at 5:30 PM`), and the countdown to it (`12d 18h`) on the trailing edge. When no credits are available it reads `0 available` and the popover shows `You have no rate limit resets`. If the dedicated call fails, the row falls back to the count embedded in the usage body (`rate_limit_reset_credits.available_count`); since that body carries no per-credit expiries, the popover states the count (`N available`) and notes that expiry times are unavailable rather than implying there are none.
 
 ### Using a reset from the popover
 
@@ -145,9 +161,9 @@ Safeguards, because a claim is irreversible:
 
 ### Slow Local History
 
-Live quota refreshes wait at most five seconds for local token-history processing. If a large archive
+Manual quota refreshes wait at most five seconds for local token-history processing. If a large archive
 takes longer, quota still updates and the card shows a history-updating notice. One scan per provider
 continues in the background; a later refresh collects its result. Previously loaded history is retained
 while waiting. Pending history does not show a premature "No usage data" badge.
-A fresh launch may show quota before history appears. Network and authentication
+Automatic checks wait for a completed scan before deciding whether to query quota. Network and authentication
 failures still use the normal stale-data handling.

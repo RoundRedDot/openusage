@@ -86,7 +86,7 @@ final class WidgetDataStore {
     private(set) var localSnapshots: [String: ProviderSnapshot] = [:]
     var refreshingProviderIDs: Set<String> = []
     /// Wall-clock time the most recent full refresh pass finished. Together with the chosen refresh
-    /// cadence it drives the dashboard footer's live "Next update in …" countdown, so the footer reflects
+    /// cadence it drives the dashboard footer's live "Next check in …" countdown, so the footer reflects
     /// the real schedule instead of a hardcoded value. `nil` until the first pass completes.
     var lastRefreshAt: Date?
     /// Latest refresh error per provider (e.g. "Not logged in. Run `codex` to authenticate."). Set when
@@ -116,6 +116,7 @@ final class WidgetDataStore {
     @ObservationIgnored var onLocalHistoryChanged: (@MainActor () -> Void)?
     @ObservationIgnored private var peerHistoryDocuments: [UsageHistoryDocument] = []
     @ObservationIgnored private var snapshotRebuildDeferrals = 0
+    @ObservationIgnored private var pendingHistoryChange = false
     @ObservationIgnored private var pendingSnapshotRebuild = false
     @ObservationIgnored private var coalescedRebuildTask: Task<Void, Never>?
 
@@ -249,7 +250,7 @@ final class WidgetDataStore {
         let failed = outcomes.count { $0 == .failed }
         let cached = outcomes.count { $0 == .cacheHit }
         let backedOff = outcomes.count { $0 == .backedOff }
-        if refreshed > 0 { onLocalHistoryChanged?() }
+        finishHistoryBatch(refreshed: refreshed > 0)
         AppLog.info(.refresh, "batch end (\(durationMs)ms, \(refreshed) ok / \(failed) failed / \(cached) cached / \(backedOff) backed off)")
     }
 
@@ -285,7 +286,7 @@ final class WidgetDataStore {
             coalescedRebuildTask = nil
             flushPendingSnapshotWork()
         }
-        if outcomes.contains(.refreshed) { onLocalHistoryChanged?() }
+        finishHistoryBatch(refreshed: outcomes.contains(.refreshed))
         return outcomes
     }
 
@@ -393,7 +394,8 @@ final class WidgetDataStore {
         providerID: String,
         force: Bool = false,
         notifyHistoryChange: Bool = true,
-        requireEnabled: Bool = true
+        requireEnabled: Bool = true,
+        localHistoryOnly: Bool = false
     ) async -> RefreshOutcome {
         guard !requireEnabled || isProviderEnabled(providerID) else { return .skipped }
         // A TTL-fresh entry that provably belongs to another account (swap since it was written) must
@@ -403,7 +405,7 @@ final class WidgetDataStore {
             providerID: providerID,
             currentIdentityKey: providerIdentityKeys[providerID]
         )
-        if !force, !staleAccountStamp, let cached = cache.snapshot(providerID: providerID) {
+        if !force, !localHistoryOnly, !staleAccountStamp, let cached = cache.snapshot(providerID: providerID) {
             // Skip the no-op write: `@Observable` doesn't compare values, so unconditionally
             // re-assigning an unchanged snapshot would re-render the menu-bar label every pass.
             AppLog.debug(.refresh, "cache hit \(providerID)")
@@ -417,12 +419,14 @@ final class WidgetDataStore {
 
         // A provider that just failed isn't cached, so nothing else stops the loop from re-probing it on
         // every wake. Hold off until its backoff expires; the manual `force` refresh ignores the backoff.
-        if !force, let retryAfter = failureRetryAfter[providerID], now() < retryAfter {
+        if !force, !localHistoryOnly, let retryAfter = failureRetryAfter[providerID], now() < retryAfter {
             AppLog.debug(.refresh, "backoff skip \(providerID) (failed <\(Int(Self.failureRetryBackoff))s ago)")
             return .backedOff
         }
 
         guard let provider = providersByID[providerID] else { return .skipped }
+        if !force, provider is ManualQuotaProvider { return .skipped }
+        if localHistoryOnly, !(provider is ActivityQuotaProvider) { return .skipped }
         // One fetch owns an account generation. A non-force caller (the periodic loop) leaves that
         // fetch alone. A force caller joins it and takes the owner's outcome, so it cannot report
         // success from the cache the owner has not replaced yet. A rediscovery bumps the generation
@@ -435,7 +439,11 @@ final class WidgetDataStore {
                 return .skipped
             }
             AppLog.debug(.refresh, "join in-flight \(providerID)")
-            return await waitForInflight(providerID: providerID, epoch: epoch)
+            let joined = await waitForInflight(providerID: providerID, epoch: epoch)
+            // A local-only pass cannot satisfy an explicit quota request.
+            guard joined == .cacheHit, accountEpoch[providerID, default: 0] == epoch else { return joined }
+            return await refresh(providerID: providerID, force: true,
+                                 notifyHistoryChange: notifyHistoryChange, requireEnabled: requireEnabled)
         }
         inflightEpoch[providerID] = epoch
         refreshingProviderIDs.insert(providerID)
@@ -447,9 +455,15 @@ final class WidgetDataStore {
         let start = monotonicNow()
         // A provider that never returns would otherwise hold the in-flight entry — and the spinner —
         // forever. Past the deadline, stop waiting and treat it as any other failed refresh.
-        guard var snapshot = await ProviderRefreshDeadline.snapshot(
+        let quota = provider is ActivityQuotaProvider ? QuotaRefresh(
+            providerID: providerID, identity: providerIdentityKeys[providerID], defaults: defaults,
+            previous: localSnapshots[providerID], now: now
+        ) : nil
+        guard let result = await ProviderRefreshDeadline.snapshot(
             from: provider,
             force: force,
+            quota: quota,
+            localHistoryOnly: localHistoryOnly,
             timeout: providerRefreshTimeout
         ) else {
             guard stillCurrent() else {
@@ -486,7 +500,20 @@ final class WidgetDataStore {
                 "\(providerID) slow refresh (\(durationMs)ms, threshold=\(Int(slowProviderRefreshThreshold * 1000))ms)"
             )
         }
+        guard case .fetched(var snapshot) = result else {
+            updateLocalHistory(for: provider.provider, activity: quota?.activity, localQuota: quota?.localSnapshot)
+            if quota?.localSnapshot != nil {
+                providerErrors[providerID] = nil
+                failureRetryAfter[providerID] = nil
+                AppLog.info(.refresh, "\(providerID) quota from local usage")
+            } else {
+                AppLog.debug(.refresh, "\(providerID) local check only")
+            }
+            outcome = .cacheHit
+            return outcome
+        }
         if let message = Self.errorMessage(in: snapshot) {
+            if let quota { updateLocalHistory(for: provider.provider, activity: quota.activity) }
             // Failed refresh: surface the error but keep the last good snapshot on screen rather than
             // collapsing every row to "No data". The provider error string is already user-safe.
             providerErrors[providerID] = message
@@ -520,6 +547,43 @@ final class WidgetDataStore {
             )
             AppLog.debug(.refresh, "preserved last-good history for \(providerID) after scan miss")
         }
+        publish(snapshot)
+        if notifyHistoryChange { onLocalHistoryChanged?() }
+        AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
+        onRefreshOutcome?(providerID, .refreshed, nil, force)
+        outcome = .refreshed
+        return outcome
+    }
+
+    /// Re-project spend at midnight even when no new quota request is due.
+    private func updateLocalHistory(for provider: Provider, activity: QuotaActivity?, localQuota: ProviderSnapshot? = nil) {
+        let previous = localSnapshots[provider.id]
+        guard let history = activity?.usageHistory ?? previous?.usageHistory,
+              let descriptor = registry.historyDescriptorsByProvider[provider.id] else { return }
+        var snapshot = localQuota ?? previous ?? .make(provider: provider, plan: nil, lines: [], refreshedAt: now())
+        if previous == nil && localQuota == nil { snapshot.localHistoryOnly = true }
+        snapshot.usageHistory = history
+        let source = UsageHistoryDescriptor(
+            scope: descriptor.scope, estimatedCost: descriptor.estimatedCost,
+            sourceNote: activity?.sourceNote ?? descriptor.sourceNote
+        )
+        snapshot = UsageHistorySnapshotRenderer.render(
+            local: snapshot, history: history, descriptor: source, now: now(), combined: false
+        )
+        guard snapshot != previous else { return }
+        publish(snapshot)
+        if history != previous?.usageHistory { finishHistoryBatch(refreshed: true) }
+    }
+
+    private func finishHistoryBatch(refreshed: Bool) {
+        if refreshed { pendingHistoryChange = true }
+        guard snapshotRebuildDeferrals == 0, pendingHistoryChange else { return }
+        pendingHistoryChange = false
+        onLocalHistoryChanged?()
+    }
+
+    private func publish(_ snapshot: ProviderSnapshot) {
+        let providerID = snapshot.providerID
         localSnapshots[providerID] = snapshot
         // Stamp the write with the card's launch-resolved account identity; nil (no stamp) for
         // non-account providers and for cards whose identity didn't resolve this launch.
@@ -529,11 +593,6 @@ final class WidgetDataStore {
             persist: snapshotRebuildDeferrals == 0
         )
         requestSnapshotRebuild()
-        if notifyHistoryChange { onLocalHistoryChanged?() }
-        AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
-        onRefreshOutcome?(providerID, .refreshed, nil, force)
-        outcome = .refreshed
-        return outcome
     }
 
     /// How many force refreshes are waiting on this card's current fetch. Tests use it to prove a
@@ -768,6 +827,7 @@ final class WidgetDataStore {
            let line = snapshot.line(label: descriptor.metricLabel),
            let data = resolve(line, descriptor: descriptor) {
             result = data
+            if result.showsResetExpiries { result.resetCreditsFetchedAt = snapshot.resetCreditsFetchedAt }
         } else {
             // No real metric line backs this placed tile, so the sample's numbers are placeholders.
             // Flag it as no-data; the tile renders "No data" instead of inventing usage.
@@ -790,11 +850,7 @@ final class WidgetDataStore {
         snapshots[providerID]?.plan
     }
 
-    /// How long a displayed snapshot may age before the header calls it out. A healthy provider's
-    /// snapshot resets to ~0 on every successful pass and only brushes one interval just before the next
-    /// one, so the threshold sits at two intervals: it fires only when a refresh has actually been missed
-    /// — a refresh loop that keeps failing, or a long-suspended background timer — never on the normal
-    /// per-cycle aging, which would flicker a hint on healthy providers.
+    /// An idle card can intentionally keep old quota. Spend alone never resets its age.
     static let stalenessThreshold = RefreshSetting.interval * 2
 
     /// A compact "Outdated" hint for the provider's on-screen snapshot, surfaced only once that snapshot
@@ -805,7 +861,7 @@ final class WidgetDataStore {
     /// loop keeps the last good plan/limits on screen, and without this nothing told the user that data was
     /// stale. Reads the store's injected clock, which tests pin to a fixed value.
     func stalenessHint(for providerID: String) -> StalenessHint? {
-        guard let refreshedAt = snapshots[providerID]?.refreshedAt else { return nil }
+        guard let refreshedAt = snapshots[providerID]?.quotaFetchedAt else { return nil }
         let age = now().timeIntervalSince(refreshedAt)
         guard age >= Self.stalenessThreshold, let duration = Formatters.compactDuration(age) else {
             return nil

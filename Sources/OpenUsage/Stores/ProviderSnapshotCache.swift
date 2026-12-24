@@ -94,7 +94,7 @@ struct ProviderSnapshotCache {
 
     func snapshot(providerID: String) -> ProviderSnapshot? {
         let snapshot = loadPayload().snapshots[providerID]
-        guard let snapshot else { return nil }
+        guard let snapshot, snapshot.quotaFetchedAt != nil else { return nil }
         // Freshness has two requirements, and disk age alone is not enough: the snapshot must have been
         // written *this session* AND still be within TTL. A snapshot served from a previous session's
         // persisted blob is shown for instant paint but never gates a refresh, so every launch refetches

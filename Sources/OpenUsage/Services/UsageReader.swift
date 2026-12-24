@@ -127,8 +127,9 @@ public struct UsageReader {
         ).loadProviderOrder() ?? []
         let orderedIDs = registry.orderedProviderIDs(savedOrder: savedOrder)
         let enabledOrderedIDs = orderedIDs.filter(includesProvider)
-        let needsRefresh = force || enabledOrderedIDs.contains {
-            cache.snapshot(providerID: $0) == nil || staleAccountStampIDs.contains($0)
+        let manualOnly = Set(providers.compactMap { $0 is ManualQuotaProvider ? $0.provider.id : nil })
+        let needsRefresh = force || enabledOrderedIDs.contains { id in
+            !manualOnly.contains(id) && (cache.snapshot(providerID: id) == nil || staleAccountStampIDs.contains(id))
         }
         var snapshots = cachedSnapshots
         var warnings: [String] = []

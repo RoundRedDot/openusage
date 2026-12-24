@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class ArkProvider: ProviderRuntime {
+final class ArkProvider: ManualQuotaProvider {
     let provider = Provider(
         id: "ark",
         displayName: "Ark",

@@ -46,7 +46,7 @@ arkcli auth login
 ```
 
 2. Subscribe to a Coding Plan, an Agent Plan, or both in the Volcengine console.
-3. Ark appears on the next refresh. Coding Session and Agent 5h are starred by default on a fresh
+3. Refresh Ark manually to load its quotas. Background checks do not run `arkcli`. Coding Session and Agent 5h are starred by default on a fresh
    layout; an existing layout keeps its own stars until you reset that provider.
 
 ## Under the hood

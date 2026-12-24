@@ -18,6 +18,7 @@ final class GrokLogUsageScannerTests: XCTestCase {
         )
 
         let usage = scan(line)
+        XCTAssertEqual(usage.latestUsageAt, OpenUsageISO8601.date(from: "2026-06-10T10:00:00.000Z"))
         let day = try XCTUnwrap(usage.series.daily.first)
 
         XCTAssertEqual(day.totalTokens, 1_050_000)

@@ -7,6 +7,11 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
     var plan: String?
     var lines: [MetricLine]
     var refreshedAt: Date
+    /// A cold local scan can populate spend before this card has ever fetched quota.
+    var localHistoryOnly: Bool?
+    var codexQuotaOwner: String?
+    var resetCreditsFetchedAt: Date?
+    var quotaFetchedAt: Date? { localHistoryOnly == true ? nil : refreshedAt }
     /// Raw normalized daily history used to build spend rows. This always belongs to this Mac; peer
     /// history is combined only in the in-memory rendered view and is never written into the cache.
     var usageHistory: ProviderUsageHistory?

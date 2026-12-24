@@ -12,6 +12,18 @@ enum CodexUsageMapper {
     /// (mirrors the JS plugin's `CREDIT_USD_RATE`).
     static let creditUSDRate = 0.04
 
+    static func mapLogQuota(_ quota: CodexLogQuota) -> CodexMappedUsage {
+        var lines: [MetricLine] = []
+        if let session = quota.session {
+            lines.append(.progress(label: "Session", used: session.used, limit: 100, format: .percent,
+                                   resetsAt: session.reset, periodDurationMs: sessionPeriodMs))
+        }
+        lines.append(.progress(label: "Weekly", used: quota.weekly.used, limit: 100, format: .percent,
+                               resetsAt: quota.weekly.reset, periodDurationMs: weeklyPeriodMs))
+        lines.append(.values(label: "Credits", values: creditValues(remaining: quota.credits)))
+        return CodexMappedUsage(plan: quota.plan, lines: lines)
+    }
+
     static func mapUsageResponse(
         _ response: HTTPResponse,
         resetCredits: HTTPResponse? = nil,

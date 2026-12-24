@@ -2,6 +2,9 @@
 
 Tracks Grok Build credit usage using the login from the Grok CLI.
 
+OpenUsage checks for new local completed Grok turns before querying limits. Automatic queries
+are at least ten minutes apart. Use [manual refresh](../refreshing.md) for activity on other devices.
+
 ## What it tracks
 
 | Metric | Meaning |

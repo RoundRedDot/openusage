@@ -114,8 +114,13 @@ Methods other than `GET`/`OPTIONS` return **405**; unknown routes return **404**
 `remaining`, and a 0–1 `utilization`. Reset, window, expiry-list, and `estimated` fields appear only when
 the provider supplies that meaning. A provider or resource with no current value is omitted rather than
 invented as zero. `expiresAt` is always `fetchedAt` plus the same five-minute freshness interval used by
-the app and CLI; `stale` says whether that instant has passed. Refresh failures appear in `errors` as
+the app and CLI. `stale` says whether that instant has passed. Local spend updates do not renew
+quota. Cards waiting for their first quota query are omitted from `/v1/limits`. Refresh failures appear in `errors` as
 `{"providerId":"…","message":"…"}` while a last-good provider snapshot remains available.
+For Codex, the provider's `fetchedAt` can be the time of a verified local turn.
+`resources.rateLimitResets.fetchedAt` records when the reset count was checked online.
+It can be older than the provider timestamp. The CLI returns the same fields.
+
 For bounded progress resources, `unit` follows the provider's live metric format. For example, Cursor
 `totalUsage` is `percent` on percentage-based plans, `requests` on request-based Enterprise plans, and
 `usd` when Cursor reports a dollar pool. Copilot `premiumCredits` is `percent` on paid plans and a
@@ -196,7 +201,7 @@ it. It is omitted when unavailable, including on older endpoints and accounts wi
 }
 ```
 
-Line types are `progress`, `text`, `badge`, and `barChart`. A `barChart` line carries a `points` array — one `{ label, value, valueLabel? }` per day, oldest first — plus an optional `note`; `value` is the day's token count, `valueLabel` its pre-formatted readout, and `label` a localized month/day (e.g. "Mar 25"). `fetchedAt` is when the snapshot was last fetched successfully (ISO 8601).
+Line types are `progress`, `text`, `badge`, and `barChart`. A `barChart` line carries a `points` array — one `{ label, value, valueLabel? }` per day, oldest first — plus an optional `note`; `value` is the day's token count, `valueLabel` its pre-formatted readout, and `label` a localized month/day (e.g. "Mar 25"). `fetchedAt` is the time of the snapshot (ISO 8601). The Codex `Rate Limit Resets` line can carry its own `fetchedAt` for the last online check.
 
 The in-app model breakdown shown when hovering spend rows is not included in this API yet. Spend rows continue to serialize as the same `text` lines so existing local integrations keep their current shape.
 

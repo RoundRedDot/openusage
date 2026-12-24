@@ -89,6 +89,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
         for row in Self.deduplicated(rows) where row.timestamp >= since {
             let day = DailyUsageAccumulator.dayKey(from: row.timestamp)
             guard let model = row.model.nilIfEmpty else { continue }
+            if row.reportedTotalTokens > 0 { accumulator.recordUsage(at: row.timestamp) }
             let pricingModel = CodexUsagePricing.pricingModel(for: model, at: row.timestamp)
             let prepared: CodexUsagePricing.Prepared?
             if let cached = preparedByModel[pricingModel] {

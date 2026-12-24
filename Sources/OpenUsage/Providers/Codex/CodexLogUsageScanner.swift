@@ -73,13 +73,14 @@ actor CodexLogUsageScanner {
         var total: Int
         var isFast: Bool = false
         var isUltrafast: Bool = false
+        var quota: CodexLogQuota?
     }
 
     /// Multi-account cards that resolve the same Codex homes share this actor and parse each rollout
     /// once. The version is the parser schema version; bump it when `Event` semantics change.
     private static let sharedScanner = IncrementalJSONLScanner<Event>(
         logTag: LogTag.plugin("codex"),
-        persistence: JSONLScanCachePersistence(namespace: "codex", schemaVersion: 7)
+        persistence: JSONLScanCachePersistence(namespace: "codex", schemaVersion: 8)
     )
 
     static func flushPersistentCacheWrites() async {
@@ -111,6 +112,13 @@ actor CodexLogUsageScanner {
         homes: CodexLogHomes, daysBack: Int = 30, now: Date = Date(), pricing: ModelPricing,
         fallbackModel: String? = nil
     ) async -> LogUsageScan? {
+        await scanWithQuota(homes: homes, daysBack: daysBack, now: now, pricing: pricing, fallbackModel: fallbackModel)?.usage
+    }
+
+    func scanWithQuota(
+        homes: CodexLogHomes, daysBack: Int = 30, now: Date, pricing: ModelPricing,
+        fallbackModel: String?
+    ) async -> (usage: LogUsageScan, quota: CodexLogQuota?)? {
         let since = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
         let identityPaths = Set(homes.cache.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
             .sorted()
@@ -129,7 +137,10 @@ actor CodexLogUsageScanner {
             cacheIdentity: identity,
             tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(events: events, since: since, pricing: pricing, fallbackModel: fallbackModel)
+        let usage = Self.aggregate(events: events, since: since, pricing: pricing, fallbackModel: fallbackModel)
+        // Never search backwards for a usable quota if the newest turn lacks one.
+        let quota = events.last { $0.timestamp == usage.latestUsageAt }?.quota
+        return (usage, quota)
     }
 
     // MARK: - Discovery

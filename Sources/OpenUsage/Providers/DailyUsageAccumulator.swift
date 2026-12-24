@@ -11,6 +11,13 @@ import Foundation
 /// counting), so every counted day carries a real cost; unpriceable models are tracked separately for
 /// the tile's warning triangle.
 struct DailyUsageAccumulator {
+    private var latestUsageAt: Date?
+
+    // Activity is independent of pricing. Even an unknown model can consume quota.
+    mutating func recordUsage(at date: Date) {
+        latestUsageAt = max(latestUsageAt ?? date, date)
+    }
+
     private var tokensByDay: [String: Int] = [:]
     private var costByDay: [String: Double] = [:]
     private var unknownModelsByDay: [String: Set<String>] = [:]
@@ -43,6 +50,7 @@ struct DailyUsageAccumulator {
         guard !present.isEmpty else { return nil }
         var accumulator = DailyUsageAccumulator()
         for scan in present {
+            if let date = scan.latestUsageAt { accumulator.recordUsage(at: date) }
             for (day, models) in scan.fallbackPricingModelsByDay ?? [:] {
                 accumulator.fallbackPricingModelsByDay[day, default: []].formUnion(models)
             }
@@ -85,7 +93,8 @@ struct DailyUsageAccumulator {
             series: DailyUsageSeries(daily: days),
             modelUsage: modelUsage,
             unknownModelsByDay: unknownModelsByDay,
-            fallbackPricingModelsByDay: fallbackPricingModelsByDay.isEmpty ? nil : fallbackPricingModelsByDay
+            fallbackPricingModelsByDay: fallbackPricingModelsByDay.isEmpty ? nil : fallbackPricingModelsByDay,
+            latestUsageAt: latestUsageAt
         )
     }
 

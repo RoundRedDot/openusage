@@ -135,8 +135,8 @@ enum ChineseStrings {
 
         // Footer status and the update banner.
         "Updating…": "更新中…",
-        "Next update in %dm": "%d 分钟后更新",
-        "Next update in %ds": "%d 秒后更新",
+        "Next check in %dm": "%d 分钟后检查",
+        "Next check in %ds": "%d 秒后检查",
         "Copied to clipboard": "已复制到剪贴板",
         "Install Update": "安装更新",
         "OpenUsage %@ is ready to download.": "OpenUsage %@ 已可下载。",
@@ -311,6 +311,8 @@ enum ChineseStrings {
         "Limit reached": "已达上限",
         // Hover copy on a meter: the pace projection, and the aged-snapshot hint beside a provider name.
         "Outdated": "已过期",
+        "Last checked %@": "上次查询 %@",
+        "Quota updates are rate limited. Try again later.": "额度查询已被限流，请稍后再试。",
         "Reset %@": "重置 %@",
         "Unknown model found": "发现价格未知的模型",
         "Unknown models found": "发现多个价格未知的模型",

@@ -54,7 +54,7 @@ struct GrokUsageClient: Sendable {
             "&client_id=\(clientID.urlFormEncoded)" +
             "&refresh_token=\(refreshToken.urlFormEncoded)"
 
-        return try await httpClient.send(HTTPRequest(
+        return try await httpClient.sendQuota(HTTPRequest(
             method: "POST",
             url: Self.refreshURL,
             headers: ["Content-Type": "application/x-www-form-urlencoded"],
@@ -64,7 +64,7 @@ struct GrokUsageClient: Sendable {
     }
 
     func fetchCreditsConfig(accessToken: String) async throws -> HTTPResponse {
-        try await httpClient.send(HTTPRequest(
+        try await httpClient.sendQuota(HTTPRequest(
             method: "GET",
             url: Self.creditsConfigURL,
             headers: authHeaders(accessToken: accessToken),
@@ -73,7 +73,7 @@ struct GrokUsageClient: Sendable {
     }
 
     func fetchSettings(accessToken: String) async throws -> HTTPResponse {
-        try await httpClient.send(HTTPRequest(
+        try await httpClient.sendQuota(HTTPRequest(
             method: "GET",
             url: Self.settingsURL,
             headers: authHeaders(accessToken: accessToken),

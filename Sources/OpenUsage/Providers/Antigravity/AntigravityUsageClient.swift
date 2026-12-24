@@ -76,7 +76,7 @@ struct AntigravityUsageClient: Sendable {
             body: body,
             timeout: 10
         )
-        return try? await lsHTTP.send(request)
+        return try? await lsHTTP.sendQuota(request)
     }
 
     /// POST a Cloud Code endpoint, trying each base URL in turn. A 401/403 short-circuits to `.authFailed`
@@ -132,7 +132,7 @@ struct AntigravityUsageClient: Sendable {
         for base in baseURLs {
             guard let url = URL(string: base + path) else { continue }
             let request = Self.cloudCodeRequest(url: url, token: token, userAgent: userAgent, payload: payload)
-            guard let response = try? await http.send(request) else { continue }
+            guard let response = try? await http.sendQuota(request) else { continue }
             if response.statusCode == 401 || response.statusCode == 403 { return .authFailed }
             if (200..<300).contains(response.statusCode) { return .ok(response.body) }
         }
@@ -156,7 +156,7 @@ struct AntigravityUsageClient: Sendable {
         for (index, base) in baseURLs.enumerated() {
             guard let url = URL(string: base + path) else { continue }
             let request = Self.cloudCodeRequest(url: url, token: token, userAgent: userAgent, payload: payload)
-            guard let response = try? await http.send(request) else { continue }
+            guard let response = try? await http.sendQuota(request) else { continue }
             responses.append(response)
             if index == 0, (200..<300).contains(response.statusCode), isComplete(response.body) { break }
         }
@@ -199,7 +199,7 @@ struct AntigravityUsageClient: Sendable {
             body: Data(form.utf8),
             timeout: 15
         )
-        guard let response = try? await http.send(request) else { return .unavailable }
+        guard let response = try? await http.sendQuota(request) else { return .unavailable }
         switch response.statusCode {
         case 200..<300:
             guard let decoded = try? JSONDecoder().decode(GoogleTokenResponse.self, from: response.body),
