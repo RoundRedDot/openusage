@@ -56,6 +56,33 @@ enum AntigravityUsageMapper {
         parseQuotaSummaries([data])
     }
 
+    /// "All Models" reports the closest limit per model without identifying its period.
+    /// An empty summary or even one explicit window must retain the normal summary semantics.
+    static func isModelOnlySummary(_ data: Data) -> Bool {
+        guard let groups = summaryGroups(data), groups.count == 1, groups[0].displayName == "All Models",
+              let buckets = groups[0].buckets, !buckets.isEmpty else { return false }
+        return buckets.allSatisfy { bucket in
+            guard let id = bucket.bucketId?.nilIfEmpty, bucket.window == nil else { return false }
+            return !summaryBuckets.contains { $0.bucketID == id }
+        }
+    }
+
+    /// agy wraps the same quota groups in command.data and uses different wire keys.
+    static func parseCLIUsage(_ data: Data) -> [MetricLine]? {
+        struct Usage: Decodable {
+            let status: String
+            let command: Command
+            struct Command: Decodable {
+                let name: String
+                let data: QuotaSummaryRoot
+            }
+        }
+        let decoder = AntigravityCLI.usageDecoder()
+        guard let usage = try? decoder.decode(Usage.self, from: data), usage.status == "SUCCESS",
+              usage.command.name == "usage", let groups = usage.command.data.groups else { return nil }
+        return summaryLines([groups])
+    }
+
     /// Several `RetrieveUserQuotaSummary` bodies (one per Cloud Code host) merged by bucket id: the
     /// first usable bucket for each id wins. One host can omit a whole pool (seen 2026-10-17: the daily
     /// host returned only the Claude group), so no single body is trusted to be complete. Nil only when
@@ -70,7 +97,10 @@ enum AntigravityUsageMapper {
             return groups
         }
         guard !groupLists.isEmpty else { return nil }
+        return summaryLines(groupLists)
+    }
 
+    private static func summaryLines(_ groupLists: [[QuotaSummaryGroup]]) -> [MetricLine] {
         var pooled: [String: (fraction: Double, resetTime: Date?)] = [:]
         for bucket in groupLists.joined().filter({ $0.displayName != argonGroupName }).flatMap({ $0.buckets ?? [] }) {
             guard let id = bucket.bucketId, summaryBuckets.contains(where: { $0.bucketID == id }) else {

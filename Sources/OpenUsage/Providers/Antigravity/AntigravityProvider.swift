@@ -19,6 +19,7 @@ final class AntigravityProvider: ActivityQuotaProvider {
 
     let authStore: AntigravityAuthStore
     let usageClient: AntigravityUsageClient
+    let cli: AntigravityCLI
     let discovery: LanguageServerDiscovery
     let dbUsageScanner: AntigravityDbUsageScanner
     let now: @Sendable () -> Date
@@ -29,6 +30,7 @@ final class AntigravityProvider: ActivityQuotaProvider {
     init(
         authStore: AntigravityAuthStore = AntigravityAuthStore(),
         usageClient: AntigravityUsageClient = AntigravityUsageClient(),
+        cli: AntigravityCLI = AntigravityCLI(),
         discovery: LanguageServerDiscovery = LanguageServerDiscovery(),
         dbUsageScanner: AntigravityDbUsageScanner = AntigravityDbUsageScanner(),
         now: @escaping @Sendable () -> Date = Date.init,
@@ -36,6 +38,7 @@ final class AntigravityProvider: ActivityQuotaProvider {
     ) {
         self.authStore = authStore
         self.usageClient = usageClient
+        self.cli = cli
         self.discovery = discovery
         self.dbUsageScanner = dbUsageScanner
         self.now = now
@@ -306,7 +309,7 @@ final class AntigravityProvider: ActivityQuotaProvider {
 
         var sawAuthFailure = false
         for token in tokens {
-            switch await fetchCloudCode(token: token) {
+            switch try await fetchCloudCode(token: token) {
             case .success(let result): return result
             case .authFailed: sawAuthFailure = true
             case .unavailable: break
@@ -325,7 +328,7 @@ final class AntigravityProvider: ActivityQuotaProvider {
                         sourceRefreshToken: refreshToken
                     )
                 }
-                switch await fetchCloudCode(token: accessToken) {
+                switch try await fetchCloudCode(token: accessToken) {
                 case .success(let result): return result
                 case .authFailed: throw AntigravityError.authExpired
                 // The refreshed token is valid, so a non-2xx here is a transient outage, not bad auth.
@@ -354,7 +357,7 @@ final class AntigravityProvider: ActivityQuotaProvider {
         case unavailable
     }
 
-    private func fetchCloudCode(token: String) async -> CloudCodeProbe {
+    private func fetchCloudCode(token: String) async throws -> CloudCodeProbe {
         // Authoritative first: the quota summary (merged pools + weekly windows). A parsed summary —
         // even one with zero usable buckets — is the answer and must never fall into the legacy chain
         // below, which fabricates "fully used" from missing quota info. A 404 (build without the RPC)
@@ -371,6 +374,13 @@ final class AntigravityProvider: ActivityQuotaProvider {
         case .authFailed:
             return .authFailed
         case .ok(let bodies):
+            if bodies.allSatisfy(AntigravityUsageMapper.isModelOnlySummary) {
+                guard QuotaRefresh.current?.isThrottled != true else { throw QuotaCooldownError() }
+                try Task.checkCancellation()
+                AppLog.info(LogTag.plugin("antigravity"), "Model-only quota summary; reading windows from agy usage")
+                let lines = try await loadOffMainActor { [cli] in try cli.quota() }
+                return .success(StrategyResult(plan: await loadPlan(token: token), lines: lines))
+            }
             if let lines = AntigravityUsageMapper.parseQuotaSummaries(bodies) {
                 return .success(StrategyResult(plan: await loadPlan(token: token), lines: lines))
             }
